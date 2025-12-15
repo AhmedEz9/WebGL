@@ -1,0 +1,462 @@
+<!DOCTYPE html>
+<html lang="en">
+  <head>
+    <meta charset="UTF-8" />
+    <title>Week 7: Winter Catcher</title>
+    <style>
+      body {
+        margin: 0;
+        background-color: #000;
+        overflow: hidden;
+        user-select: none;
+        font-family: "Segoe UI", sans-serif;
+      }
+
+      #ui {
+        position: absolute;
+        top: 20px;
+        width: 100%;
+        text-align: center;
+        color: white;
+        pointer-events: none;
+        text-shadow: 0 0 10px #000, 0 0 20px #000;
+        z-index: 10;
+      }
+      h1 {
+        margin: 0;
+        font-size: 30px;
+        letter-spacing: 2px;
+        color: #aaddff;
+      }
+      #score {
+        font-size: 60px;
+        color: #ffeb3b;
+        font-weight: bold;
+        margin: 10px 0;
+      }
+      #lives {
+        font-size: 30px;
+        color: #ff4444;
+      }
+      #instructions {
+        font-size: 16px;
+        color: #ccc;
+        margin-top: 5px;
+      }
+
+      /* Floating text for score */
+      .floater {
+        position: absolute;
+        color: #00ff00;
+        font-weight: bold;
+        font-size: 24px;
+        pointer-events: none;
+        animation: floatUp 1s forwards;
+      }
+      @keyframes floatUp {
+        0% {
+          transform: translateY(0);
+          opacity: 1;
+        }
+        100% {
+          transform: translateY(-50px);
+          opacity: 0;
+        }
+      }
+
+      #gameover {
+        display: none;
+        position: absolute;
+        top: 0;
+        left: 0;
+        width: 100%;
+        height: 100%;
+        background: rgba(0, 0, 0, 0.85);
+        color: white;
+        flex-direction: column;
+        align-items: center;
+        justify-content: center;
+        z-index: 20;
+      }
+      #gameover h2 {
+        font-size: 70px;
+        color: #ff4444;
+        margin: 0;
+        text-transform: uppercase;
+      }
+      #finalScore {
+        font-size: 30px;
+        margin-bottom: 30px;
+      }
+      button {
+        padding: 15px 50px;
+        font-size: 22px;
+        background: linear-gradient(45deg, #2196f3, #21cbf3);
+        color: white;
+        border: none;
+        border-radius: 50px;
+        cursor: pointer;
+        box-shadow: 0 0 20px rgba(33, 203, 243, 0.5);
+        transition: transform 0.2s;
+      }
+      button:hover {
+        transform: scale(1.1);
+      }
+    </style>
+  </head>
+  <body>
+    <div id="ui">
+      <div id="score">0</div>
+      <div id="lives">❤️❤️❤️❤️❤️</div>
+      <h1>WINTER CATCHER</h1>
+      <div id="instructions">Click the gifts before they hit the ice!</div>
+    </div>
+
+    <div id="gameover">
+      <h2>Game Over</h2>
+      <p id="finalScore">Score: 0</p>
+      <button onclick="location.reload()">Play Again</button>
+    </div>
+
+    <script type="importmap">
+      {
+        "imports": {
+          "three": "https://unpkg.com/three@0.160.0/build/three.module.js",
+          "three/addons/": "https://unpkg.com/three@0.160.0/examples/jsm/"
+        }
+      }
+    </script>
+
+    <script type="module">
+      import * as THREE from "three";
+      import {GLTFLoader} from "three/addons/loaders/GLTFLoader.js";
+
+      let scene, camera, renderer;
+      let particles;
+      let explosionParticles = [];
+      let gifts = [];
+
+      let score = 0;
+      let lives = 5;
+      let gameActive = true;
+      let difficultySpeed = 2;
+
+      // Spotlight that follows mouse
+      let mouseLight;
+
+      const scoreEl = document.getElementById("score");
+      const livesEl = document.getElementById("lives");
+      const gameoverEl = document.getElementById("gameover");
+      const finalScoreEl = document.getElementById("finalScore");
+
+      const raycaster = new THREE.Raycaster();
+      const mouse = new THREE.Vector2();
+
+      init();
+      animate();
+
+      function init() {
+        // 1. Scene
+        scene = new THREE.Scene();
+        scene.fog = new THREE.FogExp2(0x050510, 0.0025);
+
+        camera = new THREE.PerspectiveCamera(
+          75,
+          window.innerWidth / window.innerHeight,
+          1,
+          2000
+        );
+        camera.position.set(0, 50, 120);
+        camera.lookAt(0, 10, 0);
+
+        // 2. Lights & Shadows
+        const ambientLight = new THREE.AmbientLight(0x404060); // Blueish ambient
+        scene.add(ambientLight);
+
+        // Main Moon Light
+        const dirLight = new THREE.DirectionalLight(0xaaccff, 1.5);
+        dirLight.position.set(50, 200, 100);
+        dirLight.castShadow = true;
+        dirLight.shadow.mapSize.width = 2048;
+        dirLight.shadow.mapSize.height = 2048;
+        scene.add(dirLight);
+
+        // Mouse Spotlight (Flashlight)
+        mouseLight = new THREE.SpotLight(0xffffff, 1000);
+        mouseLight.angle = 0.3;
+        mouseLight.penumbra = 0.5;
+        mouseLight.decay = 2;
+        mouseLight.distance = 500;
+        mouseLight.castShadow = true;
+        camera.add(mouseLight); // Attach to camera temporarily
+        mouseLight.position.set(0, 0, 0);
+        mouseLight.target.position.set(0, 0, -100);
+        scene.add(camera);
+        scene.add(mouseLight.target);
+
+        // 3. Load Snowman
+        const loader = new GLTFLoader();
+        loader.load(
+          "Snowman_Export.glb",
+          (gltf) => {
+            const snowman = gltf.scene;
+            snowman.scale.set(15, 15, 15);
+
+            snowman.rotation.y = -Math.PI / 2;
+
+            snowman.position.set(0, -50, 0);
+
+            // Enable Shadows
+            snowman.traverse((node) => {
+              if (node.isMesh) {
+                node.castShadow = true;
+                node.receiveShadow = true;
+              }
+            });
+
+            scene.add(snowman);
+          },
+          undefined,
+          (err) => {
+            console.error("Snowman missing.", err);
+          }
+        );
+
+        // 4. Ice Floor
+        const floorGeo = new THREE.CircleGeometry(500, 64);
+        const floorMat = new THREE.MeshStandardMaterial({
+          color: 0xccddff,
+          roughness: 0.05, // Shiny ice
+          metalness: 0.1,
+        });
+        const floor = new THREE.Mesh(floorGeo, floorMat);
+        floor.rotation.x = -Math.PI / 2;
+        floor.position.y = -50;
+        floor.receiveShadow = true;
+        scene.add(floor);
+
+        // 5. Falling Snow
+        createSnow();
+
+        // 6. Renderer
+        renderer = new THREE.WebGLRenderer({antialias: true});
+        renderer.setPixelRatio(window.devicePixelRatio);
+        renderer.setSize(window.innerWidth, window.innerHeight);
+        renderer.shadowMap.enabled = true; // Turn on shadows
+        renderer.shadowMap.type = THREE.PCFSoftShadowMap;
+        document.body.appendChild(renderer.domElement);
+
+        // 7. Listeners
+        window.addEventListener("resize", onWindowResize);
+        window.addEventListener("pointerdown", onDocumentMouseDown);
+        window.addEventListener("pointermove", onMouseMove);
+      }
+
+      function onMouseMove(event) {
+        // Move the spotlight target to follow mouse
+        const x = (event.clientX / window.innerWidth) * 2 - 1;
+        const y = -(event.clientY / window.innerHeight) * 2 + 1;
+
+        // Simple projection for the light target
+        mouseLight.target.position.x = x * 150;
+        mouseLight.target.position.y = y * 150 + 50;
+      }
+
+      function createSnow() {
+        const geometry = new THREE.BufferGeometry();
+        const vertices = [];
+        for (let i = 0; i < 5000; i++) {
+          vertices.push(
+            Math.random() * 1000 - 500,
+            Math.random() * 1000 - 500,
+            Math.random() * 1000 - 500
+          );
+        }
+        geometry.setAttribute(
+          "position",
+          new THREE.Float32BufferAttribute(vertices, 3)
+        );
+        const material = new THREE.PointsMaterial({
+          color: 0xffffff,
+          size: 2,
+          transparent: true,
+          opacity: 0.8,
+        });
+        particles = new THREE.Points(geometry, material);
+        scene.add(particles);
+      }
+
+      function spawnGift() {
+        if (!gameActive) return;
+
+        const colors = [0xff0000, 0x00ff00, 0x4444ff, 0xffd700, 0xff00ff];
+        const color = colors[Math.floor(Math.random() * colors.length)];
+
+        // Create Box
+        const geometry = new THREE.BoxGeometry(12, 12, 12);
+        const material = new THREE.MeshStandardMaterial({
+          color: color,
+          roughness: 0.3,
+          emissive: color,
+          emissiveIntensity: 0.2,
+        });
+        const gift = new THREE.Mesh(geometry, material);
+        gift.castShadow = true;
+        gift.userData = {color: color};
+
+        // Spawn Area
+        gift.position.set(
+          Math.random() * 250 - 125,
+          300,
+          Math.random() * 50 - 25
+        );
+        gift.rotation.set(Math.random(), Math.random(), 0);
+
+        scene.add(gift);
+        gifts.push(gift);
+      }
+
+      function createExplosion(position, color, isBad) {
+        const count = isBad ? 30 : 15; // More particles for bad hits
+        const speed = isBad ? 1.5 : 1.0;
+
+        for (let i = 0; i < count; i++) {
+          const geo = new THREE.BoxGeometry(
+            isBad ? 1 : 2,
+            isBad ? 1 : 2,
+            isBad ? 1 : 2
+          );
+          const mat = new THREE.MeshBasicMaterial({
+            color: isBad ? 0xcccccc : color,
+          });
+          const part = new THREE.Mesh(geo, mat);
+
+          part.position.copy(position);
+
+          part.userData = {
+            vel: new THREE.Vector3(
+              (Math.random() - 0.5) * 15 * speed,
+              (Math.random() - 0.5) * 15 * speed,
+              (Math.random() - 0.5) * 15 * speed
+            ),
+          };
+
+          scene.add(part);
+          explosionParticles.push(part);
+        }
+      }
+
+      function showFloatingText(x, y) {
+        const el = document.createElement("div");
+        el.className = "floater";
+        el.innerText = "+10";
+        el.style.left = x + "px";
+        el.style.top = y + "px";
+        document.body.appendChild(el);
+        setTimeout(() => el.remove(), 1000);
+      }
+
+      function onDocumentMouseDown(event) {
+        if (!gameActive) return;
+
+        mouse.x = (event.clientX / window.innerWidth) * 2 - 1;
+        mouse.y = -(event.clientY / window.innerHeight) * 2 + 1;
+        raycaster.setFromCamera(mouse, camera);
+
+        const intersects = raycaster.intersectObjects(gifts);
+
+        if (intersects.length > 0) {
+          const object = intersects[0].object;
+          createExplosion(object.position, object.userData.color, false);
+          scene.remove(object);
+          gifts.splice(gifts.indexOf(object), 1);
+
+          score += 10;
+          scoreEl.innerText = score;
+          showFloatingText(event.clientX, event.clientY);
+
+          if (score % 50 === 0) difficultySpeed += 0.5;
+        }
+      }
+
+      function loseLife(pos) {
+        lives--;
+        let heartString = "";
+        for (let i = 0; i < lives; i++) heartString += "❤️❤️";
+        livesEl.innerText = heartString;
+
+        // (Grey dust) at the bottom
+        createExplosion(pos, 0xffffff, true);
+
+        // Screen Shake
+        camera.position.x += Math.random() * 10 - 5;
+        setTimeout(() => (camera.position.x = 0), 100);
+
+        if (lives <= 0) gameOver();
+      }
+
+      function gameOver() {
+        gameActive = false;
+        gameoverEl.style.display = "flex";
+        finalScoreEl.innerText = "Final Score: " + score;
+      }
+
+      function onWindowResize() {
+        camera.aspect = window.innerWidth / window.innerHeight;
+        camera.updateProjectionMatrix();
+        renderer.setSize(window.innerWidth, window.innerHeight);
+      }
+
+      function animate() {
+        requestAnimationFrame(animate);
+
+        // Snow Logic
+        const positions = particles.geometry.attributes.position.array;
+        for (let i = 1; i < positions.length; i += 3) {
+          positions[i] -= 1.5;
+          if (positions[i] < -300) positions[i] = 500;
+        }
+        particles.geometry.attributes.position.needsUpdate = true;
+
+        // Gift Logic
+        if (gameActive) {
+          for (let i = gifts.length - 1; i >= 0; i--) {
+            const gift = gifts[i];
+            gift.position.y -= difficultySpeed;
+
+            // Rotate nicely
+            gift.rotation.x += 0.02;
+            gift.rotation.y += 0.03;
+
+            // --- COLLISION FIX ---
+            // Box is size 12, radius is 6. Floor is at -50.
+            // Collision happens at -50 + 6 = -44.
+            if (gift.position.y <= -44) {
+              loseLife(gift.position); // Trigger explosion at impact point
+              scene.remove(gift);
+              gifts.splice(i, 1);
+            }
+          }
+
+          if (Math.random() < 0.015 + score * 0.0001) {
+            spawnGift();
+          }
+        }
+
+        // Explosion Logic
+        for (let i = explosionParticles.length - 1; i >= 0; i--) {
+          const p = explosionParticles[i];
+          p.position.add(p.userData.vel);
+          p.scale.multiplyScalar(0.9); // Fade out
+
+          if (p.scale.x < 0.1) {
+            scene.remove(p);
+            explosionParticles.splice(i, 1);
+          }
+        }
+
+        renderer.render(scene, camera);
+      }
+    </script>
+  </body>
+</html>
